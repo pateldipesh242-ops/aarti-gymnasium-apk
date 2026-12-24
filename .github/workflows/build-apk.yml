@@ -1,4 +1,3 @@
-
 name: Build Aarti Gymnasium APK
 
 on:
@@ -34,6 +33,14 @@ jobs:
             npx cap add android
           fi
           npx cap sync android
+
+      - name: Fixed signing key
+        env:
+          KEY: ${{ secrets.DEBUG_KEYSTORE }}
+        run: |
+          test -n "$KEY"
+          mkdir -p ~/.android
+          echo "$KEY" | base64 -d > ~/.android/debug.keystore
 
       - name: Build Debug APK
         run: |
