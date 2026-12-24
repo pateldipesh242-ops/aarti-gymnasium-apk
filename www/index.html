@@ -1472,5 +1472,111 @@
       $("authSection").classList.remove("hidden");
     }
   </script>
+<!-- AARTI SAVE FIX -->
+<script>
+(() => {
+  const rawSet = Storage.prototype.setItem, rawDel = Storage.prototype.removeItem;
+  const openDB = new Promise((ok, no) => {
+    const r = indexedDB.open("aarti_gym", 1);
+    r.onupgradeneeded = () => r.result.createObjectStore("kv");
+    r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error);
+  });
+  const idb = async fn => fn((await openDB).transaction("kv", "readwrite").objectStore("kv"));
+  const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
+  const warn = () => {
+    const b = $("backupBanner");
+    b.className = "alert-banner alert-danger";
+    b.textContent = "⚠️ Is browser mein data save nahi ho raha. Chrome/Safari mein (incognito nahi) kholein.";
+  };
+
+  // Har save ki doosri copy IndexedDB mein
+  Storage.prototype.setItem = function (k, v) {
+    try { rawSet.call(this, k, v); } catch (e) { warn(); throw e; }
+    if (this === localStorage && k.startsWith("ag_")) idb(s => s.put(String(v), k)).catch(() => {});
+  };
+  Storage.prototype.removeItem = function (k) {
+    rawDel.call(this, k);
+    if (this === localStorage) idb(s => s.delete(k)).catch(() => {});
+  };
+
+  // localStorage saaf ho gaya ho to copy se wapas laayein
+  (async () => {
+    try {
+      const keys = await idb(s => req(s.getAllKeys()));
+      let restored = false;
+      for (const k of keys) {
+        if (localStorage.getItem(k) === null) {
+          const v = await idb(s => req(s.get(k)));
+          rawSet.call(localStorage, k, v); restored = true;
+        }
+      }
+      Object.keys(localStorage).filter(k => k.startsWith("ag_"))
+        .forEach(k => idb(s => s.put(localStorage.getItem(k), k)));
+      if (restored) location.reload();
+    } catch (_) {}
+    navigator.storage?.persist?.();
+    try { rawSet.call(localStorage, "ag_test", "1"); rawDel.call(localStorage, "ag_test"); } catch (_) { warn(); }
+  })();
+
+  // APK mein file save/share native plugin se (JSON, Excel, image teeno)
+  const webDownload = window.downloadBlob;
+  window.downloadBlob = async (filename, blob) => {
+    if (!window.Capacitor?.isNativePlatform?.()) return webDownload(filename, blob);
+    try {
+      const { Filesystem, Share } = window.Capacitor.Plugins;
+      const data = await new Promise((ok, no) => {
+        const r = new FileReader();
+        r.onload = () => ok(r.result.split(",")[1]); r.onerror = no; r.readAsDataURL(blob);
+      });
+      const { uri } = await Filesystem.writeFile({ path: filename, data, directory: "CACHE" });
+      await Share.share({ title: filename, files: [uri] });
+    } catch (e) {
+      if (!/cancel/i.test(e?.message)) alert("File save nahi hui: " + e.message);
+    }
+  };
+
+  // User-wise JSON backup: profile, workouts, weight, split
+  $("expJson").onclick = () => {
+    const data = { user: currentUser, savedOn: today, profile, split: currentSplit, log, bwLog };
+    downloadBlob(`aarti-gym-${currentUser}-${today}.json`, new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+  };
+
+  // Restore: profile bhi wapas aata hai
+  $("impFile").onchange = async e => {
+    const f = e.target.files?.[0]; if (!f) return;
+    try {
+      const d = JSON.parse(await f.text());
+      const inLog = d.log || d;
+      if (!inLog || typeof inLog !== "object" || Array.isArray(inLog) ||
+          !Object.keys(inLog).every(k => /^\d{4}-\d{2}-\d{2}$/.test(k))) throw new Error();
+      if (d.user && d.user !== currentUser &&
+          !confirm(`Yeh backup @${d.user} ka hai. @${currentUser} mein restore karein?`)) return;
+      const replace = importMode === "replace";
+      const newLog = replace ? inLog : { ...log, ...inLog };
+      let newBw = bwLog;
+      if (Array.isArray(d.bwLog)) {
+        const map = new Map((replace ? [] : bwLog).map(x => [x.d, x]));
+        d.bwLog.forEach(x => map.set(x.d, x));
+        newBw = [...map.values()].sort((a, b) => b.d.localeCompare(a.d));
+      }
+      localStorage.setItem(uKey("log"), JSON.stringify(newLog));
+      localStorage.setItem(uKey("bw"), JSON.stringify(newBw));
+      if (d.profile && (replace || !profile)) localStorage.setItem(uKey("profile"), JSON.stringify(d.profile));
+      if (d.split && SPLITS[d.split]) localStorage.setItem(uKey("split"), d.split);
+      loadUserData(); calcStreak();
+      switchTab(profile ? "today" : "profile");
+      showToast("Backup restore ho gaya!");
+    } catch (_) { showToast("Restore nahi hua: file check karein"); }
+    finally { e.target.value = ""; }
+  };
+
+  // Naye phone par: Profile tab se seedha restore
+  const btn = document.createElement("button");
+  btn.type = "button"; btn.className = "btn btn-outline"; btn.style.marginTop = "10px";
+  btn.textContent = "📂 JSON backup restore karein";
+  btn.onclick = () => { importMode = "merge"; $("impFile").click(); };
+  $("profileSection").appendChild(btn);
+})();
+</script>
 </body>
 </html>
